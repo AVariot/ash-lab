@@ -1,6 +1,7 @@
 package server.ash_db;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.lang.System.Logger;
@@ -8,15 +9,24 @@ import java.lang.System.Logger.Level;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Scanner;
+import java.util.TreeSet;
 
 public class AshDbEngine {
+    private record ArchDatabase(String name, int oid, Map<String, ArchTable> tables) {}
+    private record ArchTable(String name, int oid, Map<String, ArchColumns> columns) {}
+    private record ArchColumns(String name, int oid, AshDbSql.ColumnType type) {}
+
     public enum State { working, stopped }
     private State state;
     private int oid;
     private int atomic;
     private static final Logger LOGGER = System.getLogger("AshDbEngine");
     private final Path control = Path.of("./data/global/pg_control");
+    private final Map<String, ArchDatabase> databases = new HashMap<>();
 
     public int init() throws IOException {
         new File("./data/global").mkdirs();
@@ -73,6 +83,8 @@ public class AshDbEngine {
             }
         }
 
+        loadArch();
+
         return 0;
     }
 
@@ -81,11 +93,117 @@ public class AshDbEngine {
         saveControl();
     }
 
-    public int createDatabase(String name) {
+    // CREATE
+
+    public int createDatabase(AshDbSql.CreateDatabase sql) {
+        return 0;
+    }
+
+    public synchronized int createDatabase(String name) throws IOException {
+        if (databases.containsKey(name)) {
+            throw new IllegalArgumentException("Database already exists: " + name);
+        }
+
+        this.createFolder("./data/" + oid);
+        int dbOid = oid;
+        oid++;
+        saveControl();
+
+        Files.writeString(Path.of("./data/" + dbOid + "/1200"), "",
+            StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND);
+
+        Files.writeString(Path.of("./data/global/1200"), name + ";" + dbOid + "\n",
+            StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND);
+
+        databases.put(name, new ArchDatabase(name, dbOid, new HashMap<>()));   // la mémoire en dernier
+
         return 0;
     }
 
     public int createTable(AshDbSql.Statement sql) {
+        return 0;
+    }
+
+    // LIST
+    public String listDatabase() {
+        if (databases.isEmpty()) {
+            return "(aucune database)";
+        }
+        return String.join("\n", new TreeSet<>(databases.keySet()));
+    }
+
+    private void loadArch() {
+        File file = new File("./data/global/1200");
+
+        if (file.exists()) {
+            try (Scanner myReader = new Scanner(file)) {
+                while (myReader.hasNextLine()) {
+                    String line = myReader.nextLine();
+                    int sep = line.indexOf(';');
+                    String dbName = line.substring(0, sep);
+                    String dbOid = line.substring(sep + 1, line.length());
+                    databases.put(dbName, new ArchDatabase(dbName, Integer.parseInt(dbOid), loadArchTable(dbOid)));
+                }
+            } catch (FileNotFoundException ex) {
+                LOGGER.log(Level.ERROR, (String) null, ex);
+            }
+        }
+    }
+
+    private Map<String, ArchTable> loadArchTable(String dbOid) {
+        File file = new File("./data/" + dbOid + "/1200");
+        Map<String, ArchTable> archTable = new HashMap<>();
+
+        if (file.exists()) {
+            try (Scanner myReader = new Scanner(file)) {
+                while (myReader.hasNextLine()) {
+                    String line = myReader.nextLine();
+                    int sep = line.indexOf(';');
+                    String tableName = line.substring(0, sep);
+                    String tableOid = line.substring(sep + 1, line.length());
+                    archTable.put(tableName, new ArchTable(tableName, Integer.parseInt(tableOid), loadArchColumns(dbOid, tableOid)));
+                }
+            } catch (FileNotFoundException ex) {
+                LOGGER.log(Level.ERROR, (String) null, ex);
+            }
+        }
+
+        return archTable;
+    }
+
+    private Map<String, ArchColumns> loadArchColumns(String dbOid, String tableOid) {
+        File file = new File("./data/" + dbOid + "/" + tableOid + "/1200");
+        Map<String, ArchColumns> archColumns = new HashMap<>();
+
+        if (file.exists()) {
+            try (Scanner myReader = new Scanner(file)) {
+                while (myReader.hasNextLine()) {
+                    String line = myReader.nextLine();
+                    int sep = line.indexOf(';');
+                    String columnName = line.substring(0, sep);
+                    String columnOid = line.substring(sep + 1, line.length());
+                    String columnType = line.substring(sep + 1, line.length());
+                    archColumns.put(columnName, new ArchColumns(columnName, Integer.parseInt(columnOid), ("TEXT".equals(columnType)) ? AshDbSql.ColumnType.TEXT : AshDbSql.ColumnType.INT));
+                }
+            } catch (FileNotFoundException ex) {
+                LOGGER.log(Level.ERROR, (String) null, ex);
+            }
+        }
+
+        return archColumns;
+    }
+
+    private int createFolder(String path) {
+        File new_folder = new File(path);
+
+        if (new_folder.exists()) {
+            return 1;
+        }
+
+        new_folder.mkdir();
+
         return 0;
     }
 

@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AshDbSql {
-    public sealed interface Statement permits CreateTable, Insert, Select, Delete {}
+    public sealed interface Statement permits CreateDatabase, CreateTable, ListDatabases, Insert, Select, Delete {}
 
+    public record CreateDatabase(String db) implements Statement {}
+    public record ListDatabases() implements Statement {}
     public record CreateTable(String table, List<Column> columns) implements Statement {}
     public record Insert(String table, List<Object> values)       implements Statement {}
     public record Select(String table, List<String> columns, Condition where) implements Statement {}
@@ -41,30 +43,88 @@ public class AshDbSql {
         return statements;
     }
 
-    // public static List<String> 
-
     public static CreateTable createTableParser(List<String> tokens) {
+        if (tokens.size() < 7) {
+            throw new IllegalArgumentException("Instruction incomplète, attendu : CREATE TABLE nom (colonne TYPE, ...)");
+        }
         if (!tokens.get(1).equalsIgnoreCase("TABLE")) {
             throw new IllegalArgumentException("Attendu TABLE après CREATE, trouvé : " + tokens.get(1));
         }
         if (!tokens.get(3).equals("(")) {
             throw new IllegalArgumentException("Attendu ( après le nom de la table, trouvé : " + tokens.get(3));
         }
-        List<Column> columns = new ArrayList<>();
 
-        for (int i = 4; i < tokens.size(); i += 3) {
+        List<Column> columns = new ArrayList<>();
+        int i = 4;
+
+        while (true) {
+            if (i + 2 >= tokens.size()) {
+                throw new IllegalArgumentException("Colonne incomplète ou ) manquante");
+            }
+
             String name = tokens.get(i);
             String type = tokens.get(i + 1);
             String next = tokens.get(i + 2);
 
-            columns.add(new Column(name, ColumnType.valueOf(type.toUpperCase())));
+            for (Column c : columns) {
+                if (c.name().equalsIgnoreCase(name)) {
+                    throw new IllegalArgumentException("Colonne en double : " + name);
+                }
+            }
+
+            ColumnType columnType;
+            try {
+                columnType = ColumnType.valueOf(type.toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Type inconnu : " + type + " (types possibles : INT, TEXT)");
+            }
+
+            columns.add(new Column(name, columnType));
 
             if (next.equals(")")) {
                 break;
             }
+            if (!next.equals(",")) {
+                throw new IllegalArgumentException("Attendu , ou ) après la colonne " + name + ", trouvé : " + next);
+            }
+            i += 3;
+        }
+
+        if (i + 3 < tokens.size()) {
+            throw new IllegalArgumentException("Texte en trop après ) : " + tokens.get(i + 3));
         }
 
         return new CreateTable(tokens.get(2), columns);
+    }
+
+    public static CreateDatabase createDatabaseParser(List<String> tokens) {
+        if (tokens.size() < 3) {
+            throw new IllegalArgumentException("Instruction incomplète, attendu : CREATE DATABASE nom");
+        }
+        if (!tokens.get(1).equalsIgnoreCase("DATABASE")) {
+            throw new IllegalArgumentException("Attendu DATABASE après CREATE, trouvé : " + tokens.get(1));
+        }
+        if (tokens.size() > 3) {
+            throw new IllegalArgumentException("Texte en trop après le nom de la database : " + tokens.get(3));
+        }
+
+        return new CreateDatabase(tokens.get(2));
+    }
+
+    // LIST DATABASE   (ou LIST DATABASES)
+    public static ListDatabases listParser(List<String> tokens) {
+        if (tokens.size() < 2) {
+            throw new IllegalArgumentException("Instruction incomplète, attendu : LIST DATABASE");
+        }
+        String what = tokens.get(1).toUpperCase();
+        if (!what.equals("DATABASE") && !what.equals("DATABASES")) {
+            throw new IllegalArgumentException("Attendu DATABASE après LIST, trouvé : " + tokens.get(1));
+        }
+        if (tokens.size() > 2) {
+            throw new IllegalArgumentException("Texte en trop après LIST DATABASE : " + tokens.get(2));
+        }
+
+        return new ListDatabases();
     }
 
     public static List<Statement> sql_paser(List<String> stmt) {
@@ -73,7 +133,15 @@ public class AshDbSql {
         for (String stmt_str : stmt) {
             List<String> stmt_arr = tokenizer(stmt_str);
             switch (stmt_arr.get(0).toUpperCase()) {
-                case "CREATE" -> parsed.add(createTableParser(stmt_arr));
+                case "CREATE" -> {
+                    switch (stmt_arr.get(1).toUpperCase()) {
+                        case "DATABASE" -> parsed.add(createDatabaseParser(stmt_arr));
+                        case "TABLE" -> parsed.add(createTableParser(stmt_arr));
+                        default -> throw new IllegalArgumentException("Attendu TABLE ou DATABASE après CREATE, trouvé : " + stmt_arr.get(1));
+                    }
+
+                }
+                case "LIST" -> parsed.add(listParser(stmt_arr));
                 default -> throw new IllegalArgumentException("Instruction inconnue : " + stmt_arr.get(0));
             }
         }
