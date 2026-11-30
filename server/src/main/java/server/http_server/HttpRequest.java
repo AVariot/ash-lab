@@ -6,16 +6,20 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 public class HttpRequest {
-    private record Req(/*String client, */String method, String path, String version, String host, String headers) {}
+    private record Req(/*String client, */String method, String path, String version, String host,  Map<String, String> headers) {}
     private record Res(String headers, String body) {}
 
     public static void gateway(Socket client) throws IOException {
         String request = handleClient(client);
         Req req = parseRequest(request);
+        if (req == null) {
+            clientResponse(req, client, new Res("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n", "<b>Bad Request</b>"));
+            return;
+        }
         resolver(req, client);
     }
 
@@ -29,11 +33,10 @@ public class HttpRequest {
 
     private static void clientResponse(Req req, Socket client, Res res) throws IOException {
         OutputStream clientOutput = client.getOutputStream();
-        clientOutput.write(res.headers.getBytes());
-        clientOutput.write("\r\n".getBytes());
+        clientOutput.write(res.headers.getBytes(StandardCharsets.UTF_8));   // se termine déjà par \r\n
         byte[] body = res.body.getBytes(StandardCharsets.UTF_8);
-        clientOutput.write(("Content-Length: " + body.length + "\r\n").getBytes());
-        clientOutput.write("\r\n".getBytes());
+        clientOutput.write(("Content-Length: " + body.length + "\r\n").getBytes(StandardCharsets.UTF_8));
+        clientOutput.write("\r\n".getBytes(StandardCharsets.UTF_8));        // la seule ligne vide
         clientOutput.write(body);
         clientOutput.flush();
         client.close();
@@ -42,18 +45,23 @@ public class HttpRequest {
     private static Req parseRequest(String request) {
         String[] requestsLines = request.split("\r\n");
         String[] requestLine = requestsLines[0].split(" ");
+        if (requestLine.length != 3) {
+            return null;
+        }
         String method = requestLine[0];
         String path = requestLine[1];
         String version = requestLine[2];
-        String host = requestsLines[1].split(" ")[1];
+        Map<String, String> headers = new HashMap<>();
 
-        List<String> headers = new ArrayList<>();
-        for (int h = 2; h < requestsLines.length; h++) {
-            String header = requestsLines[h];
-            headers.add(header);
+        for (int i = 1; i < requestsLines.length; i++) {
+            int colon = requestsLines[i].indexOf(':');
+            if (colon > 0) {
+                headers.put(requestsLines[i].substring(0, colon).trim().toLowerCase(),
+                            requestsLines[i].substring(colon + 1).trim());
+            }
         }
 
-        return new Req(/*client.toString(), */method, path, version, host, headers.toString());
+        return new Req(method, path, version, headers.get("host"), headers);
     }
 
     private static String handleClient(Socket client) throws IOException {
