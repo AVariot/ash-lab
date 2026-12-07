@@ -5,6 +5,7 @@ import java.util.List;
 
 public class AshDb {
     private AshDbEngine engine = new AshDbEngine();
+    private int currentDbOid = 0;
 
     public AshDb() throws IOException {
         this.engine.init();
@@ -36,7 +37,6 @@ public class AshDb {
         return this.run(List.of(stmt));
     }
 
-    // Exécute les instructions et renvoie le résultat de la dernière
     private String run(List<String> stmt) throws IOException {
         List<AshDbSql.Statement> sql = AshDbSql.sql_paser(stmt);
         String result = "";
@@ -48,7 +48,7 @@ public class AshDb {
                     yield "Database créée : " + d.db();
                 }
                 case AshDbSql.CreateTable c -> {
-                    engine.createTable(c);
+                    engine.createTable(c, "" + currentDbOid);
                     yield "OK";
                 }
                 case AshDbSql.ListDatabases l -> engine.listDatabase();
@@ -57,9 +57,5 @@ public class AshDb {
         }
 
         return result;
-    }
-
-    public AshDbEngine getEngine() {
-        return engine;
     }
 }
